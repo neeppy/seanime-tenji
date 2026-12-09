@@ -2172,6 +2172,18 @@ export type DeleteTorrentstreamBatchHistory_Variables = {
     mediaId: number
 }
 
+/**
+ * - Filepath: internal/handlers/torrentstream.go
+ * - Filename: torrentstream.go
+ * - Endpoint: /api/v1/torrentstream/batch-history/set
+ * @description
+ * Route sets the saved batch selection.
+ */
+export type SetTorrentstreamBatchHistory_Variables = {
+    mediaId: number
+    torrent?: HibikeTorrent_AnimeTorrent
+}
+
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 // videocore
 //////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////

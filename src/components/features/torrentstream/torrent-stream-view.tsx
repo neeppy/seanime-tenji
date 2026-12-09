@@ -11,7 +11,7 @@ import { Platform, Pressable, Text, TVFocusGuideView, View } from "react-native"
 import { Ionicons } from "@expo/vector-icons"
 import type { StreamMode } from "./use-torrent-stream-controller"
 
-import { TVEpisodeCard, TVEpisodeGrid, TVEpisodePlayButton, TVPillButton, tvSize } from "@/components/tv"
+import { TV, TVEpisodeCard, TVEpisodeGrid, TVEpisodePlayButton, TVPillButton, tvSize } from "@/components/tv"
 
 const TV_PAGE_SIZE = 24
 
@@ -33,7 +33,12 @@ type TorrentStreamViewProps = {
     onToggleAutoSelectFile: () => void
     onToggleUsePreviousBatch: () => void
     usePreviousBatch: boolean
+    canUsePreviousBatch?: boolean
     hasMappingError: boolean
+    /** Name of the release preset for every episode, if any. */
+    pinnedReleaseName?: string | null
+    onSetPreset?: () => void
+    onClearPreset?: () => void
     playRef?: React.Ref<React.ElementRef<typeof Pressable>>
 }
 
@@ -62,8 +67,12 @@ function TVTorrentStreamView({
     onToggleAutoSelectFile,
     onToggleUsePreviousBatch,
     usePreviousBatch,
+    canUsePreviousBatch,
     hasMappingError,
     playRef,
+    pinnedReleaseName,
+    onSetPreset,
+    onClearPreset,
 }: TorrentStreamViewProps) {
     const serverStatus = useServerStatus()
     const handleAvailableEpisodePress = React.useMemo(() => {
@@ -137,21 +146,24 @@ function TVTorrentStreamView({
                 />
             ) : null}
 
-            <TVPillButton
-                label={"Auto-select torrent"}
-                active={autoSelect}
-                onPress={onToggleAutoSelect}
-            />
+            {/* The preset release overrides these, so hide them while one is set */}
+            {!pinnedReleaseName ? (
+                <TVPillButton
+                    label={"Auto-select torrent"}
+                    active={autoSelect}
+                    onPress={onToggleAutoSelect}
+                />
+            ) : null}
 
-            {!autoSelect && usePreviousBatch ? (
+            {!pinnedReleaseName && !autoSelect && canUsePreviousBatch ? (
                 <TVPillButton
                     label="Reuse previous batch"
-                    active
+                    active={usePreviousBatch}
                     onPress={onToggleUsePreviousBatch}
                 />
             ) : null}
 
-            {!autoSelect && !usePreviousBatch ? (
+            {!pinnedReleaseName && !autoSelect && !usePreviousBatch ? (
                 <TVPillButton
                     label="Auto-select file"
                     active={autoSelectFile}
@@ -167,8 +179,51 @@ function TVTorrentStreamView({
         </TVFocusGuideView>
     )
 
+    const presetBar = onSetPreset ? (
+        <TVFocusGuideView
+            trapFocusLeft
+            trapFocusRight
+            style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: tvSize(16),
+                marginHorizontal: TV.gutter,
+                marginBottom: tvSize(20),
+                paddingVertical: tvSize(14),
+                paddingHorizontal: tvSize(20),
+                borderRadius: tvSize(16),
+                borderWidth: tvSize(2),
+                backgroundColor: pinnedReleaseName ? "rgba(139,92,246,0.14)" : "rgba(255,255,255,0.04)",
+                borderColor: pinnedReleaseName ? "rgba(167,139,250,0.35)" : "rgba(255,255,255,0.08)",
+            }}
+        >
+            <Ionicons
+                name={pinnedReleaseName ? "pin" : "pin-outline"}
+                size={tvSize(24)}
+                color={pinnedReleaseName ? "#c4b5fd" : "rgba(255,255,255,0.5)"}
+            />
+            <View style={{ flex: 1, gap: tvSize(4) }}>
+                <Text style={{ fontSize: tvSize(14), fontWeight: "600", color: "rgba(255,255,255,0.45)" }}>
+                    PRESET RELEASE
+                </Text>
+                <Text className="text-white" style={{ fontSize: tvSize(18), fontWeight: "600" }} numberOfLines={1}>
+                    {pinnedReleaseName ?? "None. Each episode searches for a release"}
+                </Text>
+            </View>
+            {pinnedReleaseName ? (
+                <>
+                    <TVPillButton label="Change" onPress={onSetPreset} />
+                    <TVPillButton label="Clear preset" onPress={onClearPreset} />
+                </>
+            ) : (
+                <TVPillButton label="Choose release" onPress={onSetPreset} />
+            )}
+        </TVFocusGuideView>
+    ) : null
+
     return (
         <View style={{ paddingBottom: tvSize(80) }}>
+            {presetBar}
             <TVEpisodeGrid
                 title="Episodes"
                 episodes={episodes}

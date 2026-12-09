@@ -70,6 +70,8 @@ type TVTorrentStreamPickerDrawerProps = {
     searchQuery: string;
     onUpdateSearchQuery: (query: string) => void;
     onRefetchSearch: () => void;
+    /** "pin" picks a preset release for every episode instead of starting a stream. */
+    purpose?: "stream" | "pin";
 };
 
 const DRAWER_WIDTH = tvSize(650);
@@ -214,7 +216,9 @@ export function TVTorrentStreamPickerDrawer({
     searchQuery,
     onUpdateSearchQuery,
     onRefetchSearch,
+    purpose = "stream",
 }: TVTorrentStreamPickerDrawerProps) {
+    const isPinning = purpose === "pin";
     const [localQuery, setLocalQuery] = React.useState(searchQuery);
     const inputRef = React.useRef<TVInputHandle>(null);
     const drawerShown = React.useRef(false);
@@ -306,13 +310,14 @@ export function TVTorrentStreamPickerDrawer({
 
     const primaryLabel = React.useMemo(() => {
         if (isStarting) return "Starting...";
+        if (isPinning) return selectedTorrent ? "Use for every episode" : "Select a release";
         if (pickerStage === "files") return "Stream selected file";
         if (!selectedTorrent) {
             return "Auto select now";
         }
         if (selectedTorrent.isBatch) return "Choose file";
         return "Start selected";
-    }, [isStarting, pickerStage, selectedTorrent, streamMode]);
+    }, [isPinning, isStarting, pickerStage, selectedTorrent]);
 
     const previews = React.useMemo(
         () => [...(filePreviews ?? [])].sort(
@@ -340,8 +345,8 @@ export function TVTorrentStreamPickerDrawer({
             open={open}
             onOpenChange={onOpenChange}
             onShow={handleDrawerShow}
-            title={`Episode ${selectedEpisode?.episodeNumber || ""}`}
-            subtitle={subtitle}
+            title={isPinning ? "Preset release" : `Episode ${selectedEpisode?.episodeNumber || ""}`}
+            subtitle={isPinning && pickerStage === "torrents" ? "Pick a batch to use for every episode" : subtitle}
             width={DRAWER_WIDTH}
         >
             {pickerStage === "torrents" && !isStarting && (
@@ -530,7 +535,7 @@ export function TVTorrentStreamPickerDrawer({
                         variant="primary"
                         icon={
                             <Ionicons
-                                name={selectedTorrent?.isBatch ? "arrow-forward" : "play"}
+                                name={isPinning ? "pin" : selectedTorrent?.isBatch ? "arrow-forward" : "play"}
                                 size={tvSize(20)}
                                 color="white"
                             />
@@ -540,6 +545,7 @@ export function TVTorrentStreamPickerDrawer({
                             isSearching
                             || isStarting
                             || !selectedEpisode
+                            || (isPinning && !selectedTorrent)
                         }
                     />
                 </View>

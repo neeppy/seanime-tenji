@@ -13,7 +13,9 @@ import { useDebridCancelStream, useDebridGetTorrentFilePreviews, useDebridStartS
 import { useAnimeListTorrentProviderExtensions } from "@/api/hooks/extensions.hooks"
 import { useSearchTorrent } from "@/api/hooks/torrent_search.hooks"
 import {
+    useDeleteTorrentstreamBatchHistory,
     useGetTorrentstreamBatchHistory,
+    useSetTorrentstreamBatchHistory,
     useGetTorrentstreamTorrentFilePreviews,
     useTorrentstreamStartStream,
     useTorrentstreamStopStream,
@@ -38,7 +40,6 @@ import {
     type StreamFilePreview,
     torrentConfirmAction,
 } from "./torrent-stream-picker-utils"
-import { batchAction } from "./previous-batch"
 
 const log = logger("torrent-stream")
 
@@ -51,11 +52,12 @@ export type TorrentResolution = (typeof TORRENT_RESOLUTIONS)[number] | undefined
 export type TorrentSearchMode = "smart" | "simple"
 export type TorrentSheetStage = "torrents" | "files" | "providers"
 export type StreamEpisodeLaunchMode = "manual" | "previous-batch"
+/** "stream" starts playback on confirm; "pin" saves the chosen release as the preset for every episode. */
+export type TorrentPickerPurpose = "stream" | "pin"
 
 type PreviousBatchSelection = {
     torrent: HibikeTorrent_AnimeTorrent
-    fileId: string
-    fileIndex: number | null
+    fileIndex: number | undefined
     batchEpisodeFiles?: HibikeTorrent_BatchEpisodeFiles
 }
 
@@ -83,6 +85,7 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
     }, [hasDebridService, hasTorrentStreaming])
 
     const [pickerOpen, setPickerOpen] = React.useState(false)
+    const [pickerPurpose, setPickerPurpose] = React.useState<TorrentPickerPurpose>("stream")
     const [sheetStage, setSheetStage] = React.useState<TorrentSheetStage>("torrents")
     const [streamMode, setStreamModeState] = React.useState(preferredStreamMode)
     const [selectedEpisodeNumber, setSelectedEpisodeNumber] = React.useState<number | null>(null)
@@ -228,6 +231,8 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
     }, [smartSearchBatch, selectedProvider])
 
     const mediaId = entry.media?.id ?? 0
+    const { mutate: savePreset } = useSetTorrentstreamBatchHistory()
+    const { mutate: deletePreset } = useDeleteTorrentstreamBatchHistory()
     const absoluteOffset = entry.downloadInfo?.absoluteOffset ?? 0
 
     const activeExtraProviderIds = React.useMemo(() => {
@@ -272,6 +277,12 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
     )
 
     const { data: batchHistory } = useGetTorrentstreamBatchHistory(mediaId, !!mediaId)
+    // The preset release is the saved batch (shared with Denshi and the web UI through the server).
+    // While set, every episode streams from it instead of searching.
+    const pinnedRelease = React.useMemo(
+        () => batchHistory?.torrent ? { torrent: batchHistory.torrent } : null,
+        [batchHistory?.torrent],
+    )
     const hasPreviousBatch = !!batchHistory?.torrent?.isBatch
 
     const supportsPreviousBatch = React.useCallback((mode: StreamMode) => {
@@ -366,6 +377,7 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
 
     const resetPicker = React.useCallback(() => {
         setPickerOpen(false)
+        setPickerPurpose("stream")
         setSheetStage("torrents")
         setSelectedTorrent(null)
         setSelectedFileId(null)
@@ -415,6 +427,27 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
 
         setUsePreviousBatchPreference(true)
     }, [canUsePreviousBatch])
+
+    const pinRelease = React.useCallback((torrent: HibikeTorrent_AnimeTorrent) => {
+        log.info("Pinned release", { mediaId: entry.mediaId, torrent: torrent.name })
+        savePreset({ mediaId: entry.mediaId, torrent })
+    }, [entry.mediaId, savePreset])
+
+    const unpinRelease = React.useCallback(() => {
+        log.info("Unpinned release", { mediaId: entry.mediaId })
+        deletePreset({ mediaId: entry.mediaId })
+    }, [entry.mediaId, deletePreset])
+
+    const openPinPicker = React.useCallback(() => {
+        setPickerPurpose("pin")
+        setSelectedTorrent(null)
+        setSelectedFileId(null)
+        setSheetStage("torrents")
+        if (selectedProvider?.settings?.smartSearchFilters?.includes("batch")) {
+            setSmartSearchBatch(true)
+        }
+        setPickerOpen(true)
+    }, [selectedProvider?.settings?.smartSearchFilters])
 
     const startAutoSelectedStream = React.useCallback((episode: Anime_Episode, mode: StreamMode = streamMode) => {
         if (!episode.aniDBEpisode || !mediaId) return
@@ -518,10 +551,14 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
     }, mode: StreamMode = streamMode) => {
         if (!params.episode.aniDBEpisode || !mediaId) return
         episodeSelectionLockedRef.current = true
+        // A manually picked batch should carry over to the next episode instead of
+        // sending the user back to the release picker.
+        const launchMode: StreamEpisodeLaunchMode = params.launchMode
+            ?? (params.torrent.isBatch ? "previous-batch" : "manual")
         log.info(`Starting ${mode} stream`, {
             mediaId,
             episodeNumber: params.episode.episodeNumber,
-            selection: params.launchMode ?? "manual",
+            selection: launchMode,
             isBatch: !!params.torrent.isBatch,
             hasFileSelection: params.fileId !== undefined || params.fileIndex !== undefined,
         })
@@ -535,8 +572,8 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
             entryListData: entry.listData ?? undefined,
             entryView: "torrentstream",
             nextEpisodeAction: mode === "debrid"
-                ? (params.launchMode === "previous-batch" ? "debridstream-previous-batch" : "debridstream-manual")
-                : (params.launchMode === "previous-batch" ? "torrentstream-previous-batch" : "torrentstream-manual"),
+                ? (launchMode === "previous-batch" ? "debridstream-previous-batch" : "debridstream-manual")
+                : (launchMode === "previous-batch" ? "torrentstream-previous-batch" : "torrentstream-manual"),
         })
         setActiveStreamSession(toActiveStreamSession(
             mode,
@@ -652,24 +689,9 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
         }
     }, [streamMode, supportsIndexedDebridHistory])
 
-    const guessPreviousBatchFileIndex = React.useCallback((episode: Anime_Episode, mode: StreamMode = streamMode) => {
-        if (!batchHistory?.batchEpisodeFiles) return null
-        if (mode === "debrid" && !supportsIndexedDebridHistory) return null
-
-        if (batchHistory.batchEpisodeFiles.currentAniDBEpisode === episode.aniDBEpisode) {
-            return batchHistory.batchEpisodeFiles.current
-        }
-
-        const offset = episode.episodeNumber - batchHistory.batchEpisodeFiles.currentEpisodeNumber
-        const file = batchHistory.batchEpisodeFiles.files?.find(
-            item => item.index === (batchHistory.batchEpisodeFiles?.current || 0) + offset,
-        )
-
-        return file?.index ?? null
-    }, [batchHistory?.batchEpisodeFiles, streamMode, supportsIndexedDebridHistory])
-
     const openPickerForEpisode = React.useCallback((episode: Anime_Episode, stage: TorrentSheetStage = "torrents", mode: StreamMode = streamMode) => {
         setStreamMode(mode)
+        setPickerPurpose("stream")
         setSelectedEpisodeNumber(episode.episodeNumber)
         setSelectedTorrent(null)
         setSelectedFileId(null)
@@ -677,26 +699,63 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
         setPickerOpen(true)
     }, [setStreamMode, streamMode])
 
+    /**
+     * Builds the request for re-using the last batch on another episode.
+     *
+     * The stored file index is only trusted when replaying the exact same episode. For any other
+     * episode the server analyzes the torrent and matches the file by AniDB episode, which is far
+     * more reliable than offsetting the old index (extras, NCOP/NCED, subtitles and odd file
+     * ordering all break index arithmetic).
+     */
     const getPreviousBatchSelection = React.useCallback((episode: Anime_Episode, mode: StreamMode = streamMode): PreviousBatchSelection | null => {
         if (!batchHistory?.torrent || !supportsPreviousBatch(mode)) return null
 
-        const guessedFileIndex = guessPreviousBatchFileIndex(episode, mode)
+        const files = batchHistory.batchEpisodeFiles
+        const isSameEpisode = !!files
+            && !!episode.aniDBEpisode
+            && files.currentAniDBEpisode === episode.aniDBEpisode
+            && (mode !== "debrid" || supportsIndexedDebridHistory)
 
         return {
             torrent: batchHistory.torrent,
-            fileId: guessedFileIndex !== null ? String(guessedFileIndex) : "",
-            fileIndex: guessedFileIndex,
-            batchEpisodeFiles: guessedFileIndex !== null && batchHistory.batchEpisodeFiles
-                && (mode !== "debrid" || supportsIndexedDebridHistory)
-                ? {
-                    ...batchHistory.batchEpisodeFiles,
-                    current: guessedFileIndex,
-                    currentAniDBEpisode: episode.aniDBEpisode ?? batchHistory.batchEpisodeFiles.currentAniDBEpisode,
-                    currentEpisodeNumber: episode.episodeNumber,
-                }
-                : undefined,
+            fileIndex: isSameEpisode ? files.current : undefined,
+            batchEpisodeFiles: isSameEpisode ? files : undefined,
         }
-    }, [batchHistory, guessPreviousBatchFileIndex, streamMode, supportsIndexedDebridHistory, supportsPreviousBatch])
+    }, [batchHistory, streamMode, supportsIndexedDebridHistory, supportsPreviousBatch])
+
+    const startPinnedStream = React.useCallback((episode: Anime_Episode, mode: StreamMode = streamMode) => {
+        if (!pinnedRelease) return false
+        startManualStream({
+            episode,
+            torrent: pinnedRelease.torrent,
+            launchMode: "previous-batch",
+        }, mode)
+        return true
+    }, [pinnedRelease, startManualStream, streamMode])
+
+    const startPreviousBatchStream = React.useCallback((episode: Anime_Episode, mode: StreamMode = streamMode) => {
+        if (!episode.aniDBEpisode) {
+            openPickerForEpisode(episode, "torrents", mode)
+            return
+        }
+
+        if (startPinnedStream(episode, mode)) return
+
+        const previousBatchSelection = getPreviousBatchSelection(episode, mode)
+
+        if (!previousBatchSelection) {
+            openPickerForEpisode(episode, "torrents", mode)
+            return
+        }
+
+        startManualStream({
+            episode,
+            torrent: previousBatchSelection.torrent,
+            fileIndex: previousBatchSelection.fileIndex,
+            batchEpisodeFiles: previousBatchSelection.batchEpisodeFiles,
+            launchMode: "previous-batch",
+        }, mode)
+    }, [getPreviousBatchSelection, openPickerForEpisode, startManualStream, startPinnedStream, streamMode])
 
     const handleEpisodePress = React.useCallback((episode: Anime_Episode) => {
         if (episodeSelectionLockedRef.current) return
@@ -708,9 +767,10 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
             if (canChooseFile && usePreviousBatch && batchHistory?.torrent && episode.aniDBEpisode) {
                 const previousBatchSelection = getPreviousBatchSelection(episode, sMode)
                 if (previousBatchSelection) {
+                    setPickerPurpose("stream")
                     setSelectedTorrent(previousBatchSelection.torrent)
                     setSheetStage("files")
-                    setSelectedFileId(previousBatchSelection.fileId || null)
+                    setSelectedFileId(previousBatchSelection.fileIndex !== undefined ? String(previousBatchSelection.fileIndex) : null)
                     setPickerOpen(true)
                     return
                 }
@@ -719,75 +779,32 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
             return
         }
 
+        // A preset release always wins: no search, no auto-select.
+        if (episode.aniDBEpisode && startPinnedStream(episode, sMode)) return
+
         if (autoSelect && !episodeCollection?.hasMappingError && episode.aniDBEpisode) {
             startAutoSelectedStream(episode, sMode)
             return
         }
 
         if (usePreviousBatch && batchHistory?.torrent && episode.aniDBEpisode) {
-            const previousBatchSelection = getPreviousBatchSelection(episode, sMode)
-
-            if (!previousBatchSelection) {
-                openPickerForEpisode(episode, "torrents", sMode)
-                return
-            }
-
-            if (batchAction(autoSelectFile, previousBatchSelection.fileIndex) === "start") {
-                startManualStream({
-                    episode,
-                    torrent: previousBatchSelection.torrent,
-                    fileId: previousBatchSelection.fileId,
-                    fileIndex: previousBatchSelection.fileIndex ?? undefined,
-                    batchEpisodeFiles: previousBatchSelection.batchEpisodeFiles,
-                    launchMode: "previous-batch",
-                }, sMode)
-                return
-            }
-
-            setSelectedTorrent(previousBatchSelection.torrent)
-            setSheetStage("files")
-            setSelectedFileId(previousBatchSelection.fileId || null)
-            setPickerOpen(true)
+            startPreviousBatchStream(episode, sMode)
             return
         }
 
         openPickerForEpisode(episode, "torrents", sMode)
     },
-        [autoSelect, autoSelectFile, batchHistory?.torrent, canChooseFile, episodeCollection?.hasMappingError, getPreviousBatchSelection,
-            openPickerForEpisode, startAutoSelectedStream, startManualStream, streamMode, usePreviousBatch, mode])
-
-    const startPreviousBatchStream = React.useCallback((episode: Anime_Episode, mode: StreamMode = streamMode) => {
-        if (!episode.aniDBEpisode) {
-            openPickerForEpisode(episode, "torrents", mode)
-            return
-        }
-
-        const previousBatchSelection = getPreviousBatchSelection(episode, mode)
-
-        if (!previousBatchSelection) {
-            openPickerForEpisode(episode, "torrents", mode)
-            return
-        }
-
-        if (batchAction(autoSelectFile, previousBatchSelection.fileIndex) === "start") {
-            startManualStream({
-                episode,
-                torrent: previousBatchSelection.torrent,
-                fileId: previousBatchSelection.fileId,
-                fileIndex: previousBatchSelection.fileIndex ?? undefined,
-                batchEpisodeFiles: previousBatchSelection.batchEpisodeFiles,
-                launchMode: "previous-batch",
-            }, mode)
-            return
-        }
-
-        setSelectedTorrent(previousBatchSelection.torrent)
-        setSelectedFileId(null)
-        setSheetStage("files")
-        setPickerOpen(true)
-    }, [autoSelectFile, getPreviousBatchSelection, openPickerForEpisode, startManualStream, streamMode])
+        [autoSelect, batchHistory?.torrent, canChooseFile, episodeCollection?.hasMappingError, getPreviousBatchSelection,
+            openPickerForEpisode, startAutoSelectedStream, startPinnedStream, startPreviousBatchStream, streamMode, usePreviousBatch, mode])
 
     const handleConfirmTorrentSelection = React.useCallback(() => {
+        if (pickerPurpose === "pin") {
+            if (!selectedTorrent) return
+            pinRelease(selectedTorrent)
+            resetPicker()
+            return
+        }
+
         if (!selectedEpisode) return
 
         const action = torrentConfirmAction(mode, selectedTorrent, autoSelectFile)
@@ -809,7 +826,8 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
                 torrent: selectedTorrent,
             }, streamMode)
         }
-    }, [autoSelectFile, mode, selectedEpisode, selectedTorrent, startAutoSelectedStream, startManualStream, streamMode])
+    }, [autoSelectFile, mode, pickerPurpose, pinRelease, resetPicker, selectedEpisode, selectedTorrent, startAutoSelectedStream, startManualStream,
+        streamMode])
 
     const handleConfirmFileSelection = React.useCallback(() => {
         if (!selectedEpisode || !selectedTorrent || !selectedFileId) return
@@ -898,6 +916,11 @@ export function useTorrentStreamController({ entry, mode = "stream" }: UseTorren
         isStopping,
         isEpisodeSelectionLocked,
         pickerOpen,
+        pickerPurpose,
+        pinnedRelease,
+        pinRelease,
+        unpinRelease,
+        openPinPicker,
         loadingEpisodeNumber,
         providerExtensions: providerExtensions ?? [],
         refetchSearch,

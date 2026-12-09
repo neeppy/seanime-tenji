@@ -1,9 +1,11 @@
 import { LONG_REQUEST_TIMEOUT_MS } from "@/api/client/request-control"
 import { useServerMutation, useServerQuery } from "@/api/client/requests"
 import {
+    DeleteTorrentstreamBatchHistory_Variables,
     GetTorrentstreamBatchHistory_Variables,
     GetTorrentstreamTorrentFilePreviews_Variables,
     SaveTorrentstreamSettings_Variables,
+    SetTorrentstreamBatchHistory_Variables,
     TorrentstreamStartStream_Variables,
 } from "@/api/generated/endpoint.types"
 import { API_ENDPOINTS } from "@/api/generated/endpoints"
@@ -86,5 +88,33 @@ export function useGetTorrentstreamBatchHistory(mediaId: Nullish<string | number
             mediaId: Number(mediaId)!,
         },
         enabled: !!mediaId,
+    })
+}
+
+/**
+ * Saves a batch as the previous selection for a media, so it's re-used for every episode (the "preset release").
+ */
+export function useSetTorrentstreamBatchHistory() {
+    const qc = useQueryClient()
+    return useServerMutation<boolean, SetTorrentstreamBatchHistory_Variables>({
+        endpoint: API_ENDPOINTS.FORK_TORRENTSTREAM_PRESET.SetTorrentstreamBatchHistory.endpoint,
+        method: API_ENDPOINTS.FORK_TORRENTSTREAM_PRESET.SetTorrentstreamBatchHistory.methods[0],
+        mutationKey: [API_ENDPOINTS.FORK_TORRENTSTREAM_PRESET.SetTorrentstreamBatchHistory.key],
+        onSuccess: async () => {
+            await qc.invalidateQueries({ queryKey: [API_ENDPOINTS.TORRENTSTREAM.GetTorrentstreamBatchHistory.key] })
+            toast.success("Preset release saved")
+        },
+    })
+}
+
+export function useDeleteTorrentstreamBatchHistory() {
+    const qc = useQueryClient()
+    return useServerMutation<boolean, DeleteTorrentstreamBatchHistory_Variables>({
+        endpoint: API_ENDPOINTS.TORRENTSTREAM.DeleteTorrentstreamBatchHistory.endpoint,
+        method: API_ENDPOINTS.TORRENTSTREAM.DeleteTorrentstreamBatchHistory.methods[0],
+        mutationKey: [API_ENDPOINTS.TORRENTSTREAM.DeleteTorrentstreamBatchHistory.key],
+        onSuccess: async () => {
+            await qc.invalidateQueries({ queryKey: [API_ENDPOINTS.TORRENTSTREAM.GetTorrentstreamBatchHistory.key] })
+        },
     })
 }

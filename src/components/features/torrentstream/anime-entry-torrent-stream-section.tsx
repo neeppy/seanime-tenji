@@ -320,8 +320,13 @@ export function AnimeEntryTorrentStreamSection({ entry }: AnimeEntryTorrentStrea
                     onToggleAutoSelectFile={() => torrentStream.setAutoSelectFile(!torrentStream.autoSelectFile)}
                     onToggleUsePreviousBatch={() => torrentStream.setUsePreviousBatch(!torrentStream.usePreviousBatch)}
                     usePreviousBatch={torrentStream.usePreviousBatch}
+                    canUsePreviousBatch={torrentStream.canUsePreviousBatch}
                     hasMappingError={torrentStream.episodeCollection?.hasMappingError ?? false}
                     playRef={playRef}
+                    pinnedReleaseName={torrentStream.pinnedRelease?.torrent.name ?? null}
+                    onSetPreset={torrentStream.openPinPicker}
+                    onClearPreset={torrentStream.unpinRelease}
+
                 />
             ) : (
                 <View className="">
@@ -432,6 +437,7 @@ export function AnimeEntryTorrentStreamSection({ entry }: AnimeEntryTorrentStrea
                     searchQuery={torrentStream.searchQuery}
                     onUpdateSearchQuery={torrentStream.setSearchQuery}
                     onRefetchSearch={torrentStream.refetchSearch}
+                    purpose={torrentStream.pickerPurpose}
                 />
             )}
         </>

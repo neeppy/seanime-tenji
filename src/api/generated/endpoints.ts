@@ -924,6 +924,18 @@ export const API_ENDPOINTS = {
             endpoint: "/api/v1/filecache/mediastream/videofiles",
         },
     },
+    FORK_TORRENTSTREAM_PRESET: {
+        /**
+         *  @description
+         *  Route sets the saved batch selection.
+         *  This saves a batch as the previous selection for a media entry, so it is re-used for every episode.
+         */
+        SetTorrentstreamBatchHistory: {
+            key: "FORK-TORRENTSTREAM-PRESET-set-torrentstream-batch-history",
+            methods: ["POST"],
+            endpoint: "/api/v1/torrentstream/batch-history/set",
+        },
+    },
     LIBRARY_EXPLORER: {
         /**
          *  @description
